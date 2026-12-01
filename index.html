@@ -87,8 +87,23 @@
   scene.fog = new THREE.Fog(0xe4f3ff, 16, 34);
 
   const camera = new THREE.PerspectiveCamera(50, window.innerWidth / window.innerHeight, 0.1, 100);
-  camera.position.set(0, 5.4, 8.4);
-  camera.lookAt(0, 1.1, 0);
+  const camBase = new THREE.Vector3(0, 5.4, 8.4);
+  const camLookBase = new THREE.Vector3(0, 1.1, 0);
+  function updateCameraFit() {
+    const aspect = window.innerWidth / window.innerHeight;
+    camera.aspect = aspect;
+    if (aspect < 1.2) {
+      const t = Math.min(1, (1.2 - aspect) / 0.7);
+      camera.fov = 50 + t * 18;
+      camera.position.set(0, camBase.y + t * 1.2, camBase.z + t * 5.5);
+    } else {
+      camera.fov = 50;
+      camera.position.copy(camBase);
+    }
+    camera.updateProjectionMatrix();
+    camera.lookAt(camLookBase);
+  }
+  updateCameraFit();
 
   // ---------- Lights ----------
   const hemi = new THREE.HemisphereLight(0xfff4e2, 0xd9c3a6, 0.75);
@@ -1042,10 +1057,11 @@
     doorPivot.rotation.y = -state.wardrobeT * 1.8;
     doorRight.rotation.y = state.wardrobeT * 1.8;
 
-    // Camera follow softly
-    camTarget.set(character.position.x * 0.4, 1, character.position.z * 0.4);
-    camera.position.x += (camTarget.x * 0.5 - camera.position.x) * 0.05;
-    camera.lookAt(camTarget);
+    // Keep camera centered so the full room stays visible on mobile
+    const aspect = window.innerWidth / window.innerHeight;
+    const followX = aspect < 1.2 ? 0 : character.position.x * 0.2;
+    camera.position.x += (followX - camera.position.x) * 0.05;
+    camera.lookAt(camLookBase.x, camLookBase.y, camLookBase.z);
 
     renderer.render(scene, camera);
   }
@@ -1053,8 +1069,7 @@
 
   // ---------- Resize ----------
   window.addEventListener('resize', () => {
-    camera.aspect = window.innerWidth / window.innerHeight;
-    camera.updateProjectionMatrix();
+    updateCameraFit();
     renderer.setSize(window.innerWidth, window.innerHeight);
   });
 })();

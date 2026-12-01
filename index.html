@@ -1,0 +1,1063 @@
+<!DOCTYPE html>
+<html lang="fa" dir="rtl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<title>اتاق صبا</title>
+<style>
+  :root { color-scheme: light; }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { width: 100%; height: 100%; overflow: hidden; background: #0b1a33; font-family: Tahoma, Vazirmatn, sans-serif; touch-action: none; user-select: none; -webkit-user-select: none; }
+  #scene { position: fixed; inset: 0; }
+  #bubble {
+    position: fixed; left: 50%; bottom: calc(env(safe-area-inset-bottom, 0px) + 96px);
+    transform: translateX(-50%) translateY(10px);
+    max-width: 88%; padding: 12px 18px; border-radius: 18px;
+    background: rgba(255,255,255,0.94); color: #1d2a4a; font-size: 16px; line-height: 1.7;
+    box-shadow: 0 6px 24px rgba(0,0,0,0.25); opacity: 0; transition: opacity .35s, transform .35s;
+    pointer-events: none; text-align: center; z-index: 5;
+  }
+  #bubble.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+  #name {
+    position: fixed; top: calc(env(safe-area-inset-top, 0px) + 12px); right: 14px;
+    padding: 6px 14px; border-radius: 999px; background: rgba(20,30,60,0.6);
+    color: #fff; font-size: 14px; z-index: 5; pointer-events: none;
+  }
+  #hint {
+    position: fixed; top: calc(env(safe-area-inset-top, 0px) + 12px); left: 14px;
+    padding: 6px 12px; border-radius: 999px; background: rgba(20,30,60,0.5);
+    color: #cfe3ff; font-size: 12px; z-index: 5; pointer-events: none; transition: opacity 1s;
+  }
+  #actions {
+    position: fixed; bottom: calc(env(safe-area-inset-bottom, 0px) + 16px); left: 0; right: 0;
+    display: flex; justify-content: center; gap: 10px; flex-wrap: wrap; z-index: 6; padding: 0 10px;
+  }
+  #actions button {
+    border: none; border-radius: 14px; padding: 10px 14px; font-size: 14px;
+    background: rgba(255,255,255,0.92); color: #1d2a4a; box-shadow: 0 4px 12px rgba(0,0,0,0.2);
+  }
+  #actions button:active { transform: scale(0.96); }
+</style>
+</head>
+<body>
+<div id="scene"></div>
+<div id="name">صبا</div>
+<div id="hint">به کف اتاق بزن تا صبا بره</div>
+<div id="bubble"></div>
+<div id="actions">
+  <button data-act="sit">نشستن</button>
+  <button data-act="sleep">خوابیدن</button>
+  <button data-act="wardrobe">کمد</button>
+  <button data-act="light">خاموش کردن چراغ</button>
+  <button data-act="wave">سلام</button>
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+(function () {
+  const sceneEl = document.getElementById('scene');
+  const bubble = document.getElementById('bubble');
+  const hint = document.getElementById('hint');
+
+  // ---------- Renderer / scene ----------
+  // Lighter settings on phones keep the room smooth without changing its look.
+  const isMobile = /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent) ||
+    (navigator.maxTouchPoints > 1 && Math.min(window.innerWidth, window.innerHeight) < 700);
+  const renderer = new THREE.WebGLRenderer({ antialias: true });
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio, isMobile ? 1.5 : 2));
+  renderer.setSize(window.innerWidth, window.innerHeight);
+  // Authored colours are output as-is (no extra sRGB conversion).
+  renderer.toneMapping = THREE.NoToneMapping;
+  renderer.shadowMap.enabled = true;
+  renderer.shadowMap.type = isMobile ? THREE.PCFShadowMap : THREE.PCFSoftShadowMap;
+  sceneEl.appendChild(renderer.domElement);
+
+  const scene = new THREE.Scene();
+  // Soft sky gradient instead of a flat colour
+  const skyCanvas = document.createElement('canvas');
+  skyCanvas.width = 4; skyCanvas.height = 256;
+  const skyCtx = skyCanvas.getContext('2d');
+  const skyGrad = skyCtx.createLinearGradient(0, 0, 0, 256);
+  skyGrad.addColorStop(0, '#6fb7f5');
+  skyGrad.addColorStop(0.55, '#d6efff');
+  skyGrad.addColorStop(1, '#ffeaf2');
+  skyCtx.fillStyle = skyGrad; skyCtx.fillRect(0, 0, 4, 256);
+  const skyTex = new THREE.CanvasTexture(skyCanvas);
+  scene.background = skyTex;
+  scene.fog = new THREE.Fog(0xe4f3ff, 16, 34);
+
+  const camera = new THREE.PerspectiveCamera(50, window.innerWidth / window.innerHeight, 0.1, 100);
+  camera.position.set(0, 5.4, 8.4);
+  camera.lookAt(0, 1.1, 0);
+
+  // ---------- Lights ----------
+  const hemi = new THREE.HemisphereLight(0xfff4e2, 0xd9c3a6, 0.75);
+  scene.add(hemi);
+  const sun = new THREE.DirectionalLight(0xfff1d8, 1.05);
+  sun.position.set(-4, 9, 4);
+  sun.castShadow = true;
+  sun.shadow.mapSize.set(isMobile ? 512 : 1024, isMobile ? 512 : 1024);
+  sun.shadow.camera.left = -8; sun.shadow.camera.right = 8;
+  sun.shadow.camera.top = 8; sun.shadow.camera.bottom = -8;
+  scene.add(sun);
+
+  // ---------- Materials ----------
+  const mat = (color, opts = {}) => new THREE.MeshStandardMaterial(Object.assign({ color, roughness: 0.7, metalness: 0.02 }, opts));
+  function makeWoodTexture() {
+    const c = document.createElement('canvas'); c.width = 512; c.height = 512;
+    const x = c.getContext('2d');
+    x.fillStyle = '#8e97a3'; x.fillRect(0, 0, 512, 512);
+    for (let i = 0; i < 8; i++) {
+      const y = i * 64;
+      x.fillStyle = i % 2 ? '#7f8896' : '#99a2b0';
+      x.fillRect(0, y, 512, 63);
+      x.strokeStyle = 'rgba(45,52,64,0.35)'; x.lineWidth = 1;
+      x.strokeRect(0, y, 512, 63);
+      for (let j = 0; j < 14; j++) {
+        const gy = y + 4 + Math.random() * 56;
+        x.strokeStyle = 'rgba(45,52,64,0.14)';
+        x.beginPath(); x.moveTo(0, gy);
+        x.bezierCurveTo(170, gy + Math.random() * 4 - 2, 340, gy + Math.random() * 4 - 2, 512, gy);
+        x.stroke();
+      }
+    }
+    const t = new THREE.CanvasTexture(c);
+    t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(2.5, 2.5);
+    return t;
+  }
+  const M = {
+    floor: new THREE.MeshStandardMaterial({ map: makeWoodTexture(), roughness: 0.85, metalness: 0 }),
+    wall: mat(0xeaf5ff),
+    wallTrim: mat(0xffffff),
+    wood: mat(0xd6a375),
+    woodDark: mat(0x9c6b45),
+    bed: mat(0xffffff),
+    blanket: mat(0x8fb4e8),
+    pillow: mat(0xffffff),
+    rug: mat(0xcdeee4),
+    rugTrim: mat(0x7fcfbd),
+    door: mat(0xa51238),
+    doorFrame: mat(0xffffff),
+    picture: mat(0x8fd0f0),
+    pictureFrame: mat(0x8a5a36),
+    leaf: mat(0x4fbf73),
+    hair: mat(0xa51238),
+    hairLight: mat(0xc01844),
+    skin: mat(0xffe3bd, { emissive: 0x6b4a2a, emissiveIntensity: 0.18 }),
+    eye: mat(0x24243a),
+    blush: mat(0xff8fae, { transparent: true, opacity: 0.6 }),
+    dress: mat(0xf2e8d8),
+    dressTrim: mat(0xd94f73),
+    pants: mat(0x5f7fb8),
+    shoe: mat(0x2b2f52),
+    mirror: mat(0xe6f6ff, { roughness: 0.05, metalness: 0.3 }),
+    lamp: mat(0xfff3c4, { emissive: 0xffd98a, emissiveIntensity: 0.6 }),
+    book: mat(0xff7fa8),
+    book2: mat(0xffd84d),
+    star: mat(0xffd84d, { emissive: 0xffd34d, emissiveIntensity: 0.5 })
+  };
+
+  function box(w, h, d, material, x, y, z) {
+    const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), material);
+    m.position.set(x, y, z);
+    m.castShadow = true; m.receiveShadow = true;
+    scene.add(m);
+    return m;
+  }
+
+  // ---------- Room ----------
+  const ROOM = 10;
+  const floor = box(ROOM, 0.2, ROOM, M.floor, 0, -0.1, 0);
+  floor.userData.floor = true;
+  box(ROOM, 4.5, 0.2, M.wall, 0, 2.25, -ROOM / 2);       // back wall
+  box(0.2, 4.5, ROOM, M.wall, -ROOM / 2, 2.25, 0);       // left wall
+  box(0.2, 4.5, ROOM, M.wall, ROOM / 2, 2.25, 0);        // right wall
+  box(ROOM, 0.25, 0.1, M.wallTrim, 0, 0.12, -ROOM / 2 + 0.12); // skirting back
+  box(0.1, 0.25, ROOM, M.wallTrim, -ROOM / 2 + 0.12, 0.12, 0); // skirting left
+  box(0.1, 0.25, ROOM, M.wallTrim, ROOM / 2 - 0.12, 0.12, 0);  // skirting right
+  box(3.8, 0.05, 2.6, M.rugTrim, 0.5, 0.015, 1.6);       // rug border
+  const rug = box(3.6, 0.04, 2.4, M.rug, 0.5, 0.035, 1.6);
+  rug.receiveShadow = true;
+  // "Loey" design printed on the rug
+  const rugCanvas = document.createElement('canvas');
+  rugCanvas.width = 512; rugCanvas.height = 332;
+  const rugCtx = rugCanvas.getContext('2d');
+  rugCtx.strokeStyle = 'rgba(63,143,128,0.55)';
+  rugCtx.lineWidth = 10;
+  rugCtx.strokeRect(18, 18, 476, 296);
+  rugCtx.fillStyle = 'rgba(255,143,174,0.75)';
+  [[46, 46], [466, 46], [46, 286], [466, 286]].forEach(([dx, dy]) => {
+    rugCtx.beginPath(); rugCtx.arc(dx, dy, 10, 0, Math.PI * 2); rugCtx.fill();
+  });
+  rugCtx.font = 'italic bold 130px Georgia, serif';
+  rugCtx.textAlign = 'center';
+  rugCtx.textBaseline = 'middle';
+  rugCtx.fillStyle = 'rgba(47,107,98,0.9)';
+  rugCtx.fillText('Loey', 256, 166);
+  const rugTex = new THREE.CanvasTexture(rugCanvas);
+  rugTex.anisotropy = 4;
+  const rugDecal = new THREE.Mesh(
+    new THREE.PlaneGeometry(3.4, 2.2),
+    new THREE.MeshBasicMaterial({ map: rugTex, transparent: true })
+  );
+  rugDecal.rotation.x = -Math.PI / 2;
+  rugDecal.position.set(0.5, 0.062, 1.6);
+  scene.add(rugDecal);
+
+  // ---------- Text helper (canvas texture) ----------
+  function makeTextTexture(text, opts = {}) {
+    const color = opts.color || '#ffffff';
+    const glow = opts.glow || color;
+    const bg = opts.bg || null;
+    const font = opts.font || 'bold 170px Arial, sans-serif';
+    const c = document.createElement('canvas');
+    c.width = 512; c.height = 256;
+    const x = c.getContext('2d');
+    if (bg) { x.fillStyle = bg; x.fillRect(0, 0, c.width, c.height); }
+    x.font = font;
+    x.textAlign = 'center';
+    x.textBaseline = 'middle';
+    x.shadowColor = glow;
+    x.shadowBlur = 30;
+    x.fillStyle = color;
+    x.fillText(text, c.width / 2, c.height / 2 + 6);
+    x.shadowBlur = 0;
+    x.fillText(text, c.width / 2, c.height / 2 + 6);
+    const t = new THREE.CanvasTexture(c);
+    t.anisotropy = 4;
+    return t;
+  }
+
+  // "EXO" sign on the back wall (where the aquarium used to be)
+  const wallSign = new THREE.Mesh(
+    new THREE.PlaneGeometry(2.4, 1.2),
+    new THREE.MeshBasicMaterial({ map: makeTextTexture('EXO', { color: '#ffe9f0', glow: '#ff2d6f' }), transparent: true })
+  );
+  wallSign.position.set(-1.6, 2.5, -ROOM / 2 + 0.11);
+  scene.add(wallSign);
+
+  // Window on the left wall with coral curtains
+  const rightWindow = new THREE.Group();
+  rightWindow.position.set(-ROOM / 2 + 0.14, 2.4, 1.8);
+  rightWindow.rotation.y = Math.PI / 2;
+  scene.add(rightWindow);
+  const winFrame = new THREE.Mesh(new THREE.BoxGeometry(2.7, 2.3, 0.12), M.wallTrim);
+  winFrame.castShadow = true; rightWindow.add(winFrame);
+  const winSkyMat = mat(0x8fd4ff, { emissive: 0x4aa8ee, emissiveIntensity: 0.6, roughness: 1 });
+  const winGlass = new THREE.Mesh(new THREE.PlaneGeometry(2.35, 1.95), winSkyMat);
+  winGlass.position.z = 0.07; rightWindow.add(winGlass);
+  const winCloudMat = mat(0xffffff, { emissive: 0xffffff, emissiveIntensity: 0.25 });
+  // Flattened clouds kept inside the glass so they never poke out of the window
+  const winCloud = new THREE.Mesh(new THREE.SphereGeometry(0.35, 16, 12), winCloudMat);
+  winCloud.position.set(-0.5, 0.2, 0.05); winCloud.scale.set(1.25, 0.6, 0.08); rightWindow.add(winCloud);
+  const winCloud2 = new THREE.Mesh(new THREE.SphereGeometry(0.35, 16, 12), winCloudMat);
+  winCloud2.position.set(0.45, -0.25, 0.05); winCloud2.scale.set(0.95, 0.5, 0.08); rightWindow.add(winCloud2);
+  const winBarV = new THREE.Mesh(new THREE.BoxGeometry(0.07, 1.95, 0.14), M.wallTrim);
+  rightWindow.add(winBarV);
+  const winBarH = new THREE.Mesh(new THREE.BoxGeometry(2.35, 0.07, 0.14), M.wallTrim);
+  rightWindow.add(winBarH);
+  const winSill = new THREE.Mesh(new THREE.BoxGeometry(2.9, 0.1, 0.35), M.wallTrim);
+  winSill.position.set(0, -1.2, 0.16); winSill.castShadow = true; rightWindow.add(winSill);
+  const orangeCurtain = mat(0xff9f6e);
+  [-1, 1].forEach(side => {
+    const curtain = new THREE.Mesh(new THREE.BoxGeometry(0.5, 2.45, 0.09), orangeCurtain);
+    curtain.position.set(side * 1.08, 0, 0.14); curtain.castShadow = true; rightWindow.add(curtain);
+    for (let k = 0; k < 3; k++) {
+      const fold = new THREE.Mesh(new THREE.BoxGeometry(0.11, 2.45, 0.12), orangeCurtain);
+      fold.position.set(side * (0.92 + k * 0.16), 0, 0.19); rightWindow.add(fold);
+    }
+  });
+  const curtainRod = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, 3.0, 12), M.woodDark);
+  curtainRod.rotation.z = Math.PI / 2; curtainRod.position.set(0, 1.3, 0.22); rightWindow.add(curtainRod);
+
+  // Door on the back wall
+  const doorGroup = new THREE.Group();
+  doorGroup.position.set(0.8, 0, -ROOM / 2 + 0.16);
+  scene.add(doorGroup);
+  const doorFrame = new THREE.Mesh(new THREE.BoxGeometry(1.6, 2.9, 0.12), M.doorFrame);
+  doorFrame.position.y = 1.45; doorFrame.castShadow = true; doorGroup.add(doorFrame);
+  const doorPanel = new THREE.Mesh(new THREE.BoxGeometry(1.35, 2.65, 0.09), M.door);
+  doorPanel.position.set(0, 1.35, 0.08); doorPanel.castShadow = true; doorGroup.add(doorPanel);
+  // Round window up high and a tall moulding on the lower half
+  const doorGlass = new THREE.Mesh(new THREE.CircleGeometry(0.24, 24), winSkyMat);
+  doorGlass.position.set(0, 2.12, 0.135); doorGroup.add(doorGlass);
+  const doorGlassRing = new THREE.Mesh(new THREE.TorusGeometry(0.24, 0.035, 8, 24), M.doorFrame);
+  doorGlassRing.position.set(0, 2.12, 0.14); doorGroup.add(doorGlassRing);
+  const doorInset = new THREE.Mesh(new THREE.BoxGeometry(0.88, 1.0, 0.03), M.woodDark);
+  doorInset.position.set(0, 0.82, 0.14); doorGroup.add(doorInset);
+  const doorInsetTrim = new THREE.Mesh(new THREE.BoxGeometry(0.96, 0.06, 0.02), M.wallTrim);
+  doorInsetTrim.position.set(0, 1.34, 0.155); doorGroup.add(doorInsetTrim);
+  const doorKnob = new THREE.Mesh(new THREE.SphereGeometry(0.06, 12, 10), M.star);
+  doorKnob.position.set(0.5, 1.25, 0.17); doorGroup.add(doorKnob);
+
+  // Shoe rack beside the door, under the EXO sign
+  const shoeRack = new THREE.Group();
+  shoeRack.position.set(-0.95, 0, -ROOM / 2 + 0.3);
+  scene.add(shoeRack);
+  const rackPart = (geo, x, y, z) => {
+    const m = new THREE.Mesh(geo, M.woodDark);
+    m.position.set(x, y, z); m.castShadow = true; m.receiveShadow = true;
+    shoeRack.add(m); return m;
+  };
+  rackPart(new THREE.BoxGeometry(1.3, 0.08, 0.42), 0, 0.04, 0);
+  rackPart(new THREE.BoxGeometry(1.3, 0.08, 0.42), 0, 0.5, 0);
+  rackPart(new THREE.BoxGeometry(1.3, 0.08, 0.42), 0, 0.96, 0);
+  rackPart(new THREE.BoxGeometry(0.08, 1.0, 0.42), -0.61, 0.5, 0);
+  rackPart(new THREE.BoxGeometry(0.08, 1.0, 0.42), 0.61, 0.5, 0);
+  const shoeCols = [0xffffff, 0xff9bb0, 0x74a0e0, 0x57c0a8, 0xffd84d, 0xffffff];
+  [0.16, 0.62, 1.08].forEach((sy, row) => {
+    [-0.32, 0.32].forEach((sx, col) => {
+      const shoe = new THREE.Mesh(new THREE.SphereGeometry(0.13, 12, 10), mat(shoeCols[row * 2 + col]));
+      shoe.scale.set(1.35, 0.45, 0.8);
+      shoe.position.set(sx, sy, 0.02);
+      shoe.rotation.y = (row - 1) * 0.25;
+      shoe.castShadow = true;
+      shoeRack.add(shoe);
+    });
+  });
+
+  // Star decorations on wall (left wall; right back wall is taken by the wardrobe)
+  for (let i = 0; i < 6; i++) {
+    const s = new THREE.Mesh(new THREE.SphereGeometry(0.08, 8, 6), M.star);
+    s.position.set(-ROOM / 2 + 0.15, 3 + Math.floor(i / 3) * 0.6, -1.5 + (i % 3) * 0.6);
+    scene.add(s);
+  }
+
+  // ---------- Furniture ----------
+  // Bed
+  const bed = new THREE.Group();
+  bed.position.set(3.8, 0, 0.5); // right side of the room
+  scene.add(bed);
+  const addTo = (g, mesh) => { mesh.castShadow = true; mesh.receiveShadow = true; g.add(mesh); return mesh; };
+  addTo(bed, new THREE.Mesh(new THREE.BoxGeometry(2.4, 0.5, 3.4), M.wood)).position.y = 0.25;
+  addTo(bed, new THREE.Mesh(new THREE.BoxGeometry(2.2, 0.35, 3.1), M.bed)).position.y = 0.67;
+  const bedBlanket = addTo(bed, new THREE.Mesh(new THREE.BoxGeometry(2.2, 0.12, 2.0), M.blanket));
+  bedBlanket.position.set(0, 0.9, 0.5);
+  addTo(bed, new THREE.Mesh(new THREE.BoxGeometry(2.4, 1.6, 0.2), M.woodDark)).position.set(0, 1.0, -1.6);
+  [-0.5, 0.5].forEach((x, i) => {
+    const pillow = new THREE.Mesh(new THREE.SphereGeometry(0.48, 18, 14), M.pillow);
+    pillow.scale.set(0.98, 0.28, 0.68);
+    pillow.position.set(x, 0.94, -1.2);
+    pillow.rotation.y = i ? 0.14 : -0.12;
+    pillow.castShadow = true; pillow.receiveShadow = true;
+    bed.add(pillow);
+  });
+
+  // Desk — left side of the room, against the left wall
+  const desk = new THREE.Group();
+  desk.position.set(-4.4, 0, -1.0);
+  desk.rotation.y = Math.PI / 2;
+  scene.add(desk);
+  addTo(desk, new THREE.Mesh(new THREE.BoxGeometry(2.3, 0.15, 1.15), M.wood)).position.y = 1.0;
+  // Solid side panels instead of thin legs
+  [-0.98, 0.98].forEach(sx => {
+    addTo(desk, new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.92, 1.02), M.woodDark)).position.set(sx, 0.46, 0);
+  });
+  // Modesty panel and a two-drawer unit
+  addTo(desk, new THREE.Mesh(new THREE.BoxGeometry(1.9, 0.5, 0.08), M.wood)).position.set(0, 0.72, -0.46);
+  addTo(desk, new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.5, 0.84), M.wood)).position.set(-0.55, 0.67, 0);
+  [0.79, 0.58].forEach(dy => {
+    addTo(desk, new THREE.Mesh(new THREE.BoxGeometry(0.52, 0.16, 0.03), M.woodDark)).position.set(-0.55, dy, 0.43);
+    addTo(desk, new THREE.Mesh(new THREE.SphereGeometry(0.035, 8, 6), M.star)).position.set(-0.55, dy, 0.46);
+  });
+  const books = addTo(desk, new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.12, 0.35), M.book));
+  books.position.set(-0.5, 1.13, 0.1);
+  addTo(desk, new THREE.Mesh(new THREE.BoxGeometry(0.45, 0.1, 0.32), M.book2)).position.set(-0.5, 1.23, 0.1);
+
+  // "EXO" box on the desk
+  const exoBox = addTo(desk, new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.34, 0.34), mat(0x1b1f3a)));
+  exoBox.position.set(0.72, 1.245, -0.18);
+  const exoBoxLabel = new THREE.Mesh(
+    new THREE.PlaneGeometry(0.4, 0.2),
+    new THREE.MeshBasicMaterial({ map: makeTextTexture('EXO', { bg: '#1b1f3a', color: '#ff5f8d', glow: '#ff2d6f', font: 'bold 140px Arial, sans-serif' }) })
+  );
+  exoBoxLabel.position.set(0.72, 1.245, -0.004);
+  desk.add(exoBoxLabel);
+
+  // Photo cards lying on the desk
+  function makePhotoTexture(colors, label) {
+    const c = document.createElement('canvas');
+    c.width = 128; c.height = 160;
+    const x = c.getContext('2d');
+    x.fillStyle = '#ffffff'; x.fillRect(0, 0, 128, 160);
+    const grad = x.createLinearGradient(0, 10, 0, 118);
+    grad.addColorStop(0, colors[0]); grad.addColorStop(1, colors[1]);
+    x.fillStyle = grad; x.fillRect(10, 10, 108, 108);
+    x.fillStyle = 'rgba(255,255,255,0.85)';
+    x.beginPath(); x.arc(64, 58, 20, 0, Math.PI * 2); x.fill();
+    x.fillRect(42, 76, 44, 38);
+    x.fillStyle = '#333'; x.font = 'bold 16px Arial'; x.textAlign = 'center';
+    x.fillText(label, 64, 142);
+    const t = new THREE.CanvasTexture(c); t.anisotropy = 4;
+    return t;
+  }
+  const photoColors = [['#ff9ec4', '#ff5f8d'], ['#8fd0ff', '#3f7fd8'], ['#ffe08a', '#ffb03a']];
+  for (let i = 0; i < 3; i++) {
+    const card = new THREE.Mesh(
+      new THREE.PlaneGeometry(0.26, 0.325),
+      new THREE.MeshBasicMaterial({ map: makePhotoTexture(photoColors[i], 'EXO') })
+    );
+    card.rotation.x = -Math.PI / 2;
+    card.rotation.z = (i - 1) * 0.3;
+    card.position.set(-0.02 + i * 0.28, 1.079 + i * 0.002, 0.27 - i * 0.09);
+    desk.add(card);
+  }
+
+  // Wardrobe (door opens on tap) — next to the door on the back wall
+  const wardrobe = new THREE.Group();
+  wardrobe.position.set(2.55, 0, -4.3);
+  wardrobe.rotation.y = 0;
+  scene.add(wardrobe);
+  // Hollow body: back, sides, top and bottom leave the front open so the inside shows
+  addTo(wardrobe, new THREE.Mesh(new THREE.BoxGeometry(2.0, 3.2, 0.06), M.wood)).position.set(0, 1.6, -0.57);
+  addTo(wardrobe, new THREE.Mesh(new THREE.BoxGeometry(0.06, 3.2, 1.2), M.wood)).position.set(-0.97, 1.6, 0);
+  addTo(wardrobe, new THREE.Mesh(new THREE.BoxGeometry(0.06, 3.2, 1.2), M.wood)).position.set(0.97, 1.6, 0);
+  addTo(wardrobe, new THREE.Mesh(new THREE.BoxGeometry(2.0, 0.08, 1.2), M.wood)).position.set(0, 3.16, 0);
+  addTo(wardrobe, new THREE.Mesh(new THREE.BoxGeometry(2.0, 0.08, 1.2), M.wood)).position.set(0, 0.04, 0);
+  // Crown moulding on top
+  addTo(wardrobe, new THREE.Mesh(new THREE.BoxGeometry(2.26, 0.16, 1.34), M.woodDark)).position.set(0, 3.26, 0);
+  addTo(wardrobe, new THREE.Mesh(new THREE.BoxGeometry(2.12, 0.1, 1.26), M.wood)).position.set(0, 3.15, 0);
+  // Double doors: left door hinged on the left edge, right door on the right edge
+  const doorPivot = new THREE.Group();
+  doorPivot.position.set(-1.0, 0, 0.61);
+  wardrobe.add(doorPivot);
+  const door = addTo(doorPivot, new THREE.Mesh(new THREE.BoxGeometry(0.98, 3.0, 0.08), M.woodDark));
+  door.position.set(0.5, 1.6, 0);
+  // Mirror panel on the left door
+  addTo(doorPivot, new THREE.Mesh(new THREE.BoxGeometry(0.74, 1.62, 0.04), M.wood)).position.set(0.5, 1.95, 0.045);
+  const doorMirror = new THREE.Mesh(new THREE.PlaneGeometry(0.62, 1.5), M.mirror);
+  doorMirror.position.set(0.5, 1.95, 0.068); doorPivot.add(doorMirror);
+  const handle = addTo(doorPivot, new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.022, 0.55, 8), M.star));
+  handle.position.set(0.9, 1.6, 0.09);
+  const doorRight = new THREE.Group();
+  doorRight.position.set(1.0, 0, 0.61);
+  wardrobe.add(doorRight);
+  const door2 = addTo(doorRight, new THREE.Mesh(new THREE.BoxGeometry(0.98, 3.0, 0.08), M.woodDark));
+  door2.position.set(-0.5, 1.6, 0);
+  // Vertical ribs on the right door
+  [-0.2, 0, 0.2].forEach(off => {
+    addTo(doorRight, new THREE.Mesh(new THREE.BoxGeometry(0.04, 2.3, 0.02), M.wood)).position.set(-0.5 + off, 1.6, 0.05);
+  });
+  const handle2 = addTo(doorRight, new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.022, 0.55, 8), M.star));
+  handle2.position.set(-0.9, 1.6, 0.09);
+  // Hanging rod with several garments on hangers inside the wardrobe
+  const clothes = new THREE.Group();
+  wardrobe.add(clothes);
+  const rail = addTo(clothes, new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, 1.85, 10), M.woodDark));
+  rail.rotation.z = Math.PI / 2; rail.position.set(0, 2.62, -0.05);
+  const garmentColors = [0xff7fa8, 0x7fb4f2, 0xffd84d, 0x57b787];
+  [-0.6, -0.2, 0.2, 0.6].forEach((x, i) => {
+    const h = 0.85 + (i % 2) * 0.15;
+    const garment = addTo(clothes, new THREE.Mesh(new THREE.BoxGeometry(0.32, h, 0.08), mat(garmentColors[i])));
+    garment.position.set(x, 2.5 - h / 2, -0.05);
+    const hook = addTo(clothes, new THREE.Mesh(new THREE.TorusGeometry(0.05, 0.012, 6, 10, Math.PI * 1.4), M.woodDark));
+    hook.position.set(x, 2.57, -0.05);
+    const bar = addTo(clothes, new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.02, 0.02), M.woodDark));
+    bar.position.set(x, 2.53, -0.05);
+  });
+
+  // Chair — placed in front of the desk and turned to face it
+  const chair = new THREE.Group();
+  chair.position.set(-3.45, 0, -1.0); // in front of the desk on the left side
+  chair.rotation.y = -Math.PI / 2;    // face the desk
+  scene.add(chair);
+  addTo(chair, new THREE.Mesh(new THREE.CylinderGeometry(0.45, 0.4, 0.14, 20), M.wood)).position.y = 0.5;
+  addTo(chair, new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.42, 0.09, 20), M.bed)).position.y = 0.61;
+  const chairBack = addTo(chair, new THREE.Mesh(new THREE.SphereGeometry(0.45, 20, 14), M.dress));
+  chairBack.scale.set(1.0, 0.95, 0.22); chairBack.position.set(0, 0.98, -0.32);
+  addTo(chair, new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.55, 0.06), M.woodDark)).position.set(0, 0.85, -0.46);
+  [[-0.3, -0.3], [0.3, -0.3], [-0.3, 0.3], [0.3, 0.3]].forEach(([x, z]) => {
+    addTo(chair, new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.028, 0.44, 10), M.woodDark)).position.set(x, 0.22, z);
+  });
+
+  // Freestanding bookshelf next to the desk (books + a small flower pot)
+  const bookcase = new THREE.Group();
+  bookcase.position.set(-ROOM / 2 + 0.32, 0, -3.35);
+  bookcase.rotation.y = Math.PI / 2; // face into the room
+  scene.add(bookcase);
+  [0.05, 0.7, 1.35, 2.0].forEach(sy => {
+    addTo(bookcase, new THREE.Mesh(new THREE.BoxGeometry(1.2, 0.06, 0.42), M.wood)).position.set(0, sy, 0);
+  });
+  [-0.6, 0.6].forEach(sx => {
+    addTo(bookcase, new THREE.Mesh(new THREE.BoxGeometry(0.06, 2.06, 0.42), M.woodDark)).position.set(sx, 1.03, 0);
+  });
+  addTo(bookcase, new THREE.Mesh(new THREE.BoxGeometry(1.2, 2.06, 0.04), M.woodDark)).position.set(0, 1.03, -0.19);
+  const bookPalette = [0xff7fa8, 0xffd84d, 0x57b787, 0x7fb4f2, 0x9a7ad8, 0xff9f6e];
+  function fillShelf(baseY, count) {
+    let bx = -0.5;
+    for (let i = 0; i < count; i++) {
+      const bh = 0.3 + ((i * 3 + count) % 4) * 0.04;
+      const bw = 0.07 + (i % 3) * 0.02;
+      const book = addTo(bookcase, new THREE.Mesh(new THREE.BoxGeometry(bw, bh, 0.26), mat(bookPalette[(i + count) % bookPalette.length])));
+      book.position.set(bx + bw / 2, baseY + bh / 2, 0.02);
+      bx += bw + 0.025;
+    }
+  }
+  fillShelf(0.08, 6);
+  fillShelf(0.73, 5);
+  fillShelf(2.03, 5);
+  // Small flower pot on the middle shelf
+  const potBaseY = 1.38;
+  addTo(bookcase, new THREE.Mesh(new THREE.CylinderGeometry(0.13, 0.1, 0.2, 14), mat(0xe07a5f))).position.set(0.22, potBaseY + 0.1, 0.02);
+  addTo(bookcase, new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.11, 0.03, 14), M.woodDark)).position.set(0.22, potBaseY + 0.2, 0.02);
+  addTo(bookcase, new THREE.Mesh(new THREE.SphereGeometry(0.14, 12, 10), M.leaf)).position.set(0.22, potBaseY + 0.31, 0.02);
+  addTo(bookcase, new THREE.Mesh(new THREE.SphereGeometry(0.06, 10, 8), mat(0xff7fa8))).position.set(0.22, potBaseY + 0.44, 0.02);
+
+  // Plants
+  const plantPot = box(0.5, 0.6, 0.5, M.woodDark, 4.1, 0.3, 3.8);
+  const leaves = new THREE.Mesh(new THREE.SphereGeometry(0.45, 12, 10), M.leaf);
+  leaves.position.set(4.1, 1.0, 3.8); leaves.castShadow = true; scene.add(leaves);
+  box(0.35, 0.4, 0.35, M.pictureFrame, -4.2, 0.2, 3.7);
+  const smallLeaf = new THREE.Mesh(new THREE.SphereGeometry(0.32, 12, 10), M.leaf);
+  smallLeaf.position.set(-4.2, 0.65, 3.7); smallLeaf.castShadow = true; scene.add(smallLeaf);
+
+  // Room lamp: triple-globe pendant. Tap a globe or use the "چراغ" button.
+  const pendant = new THREE.Group();
+  pendant.position.set(0.2, 0, 0.45);
+  scene.add(pendant);
+  const ceilingPlate = new THREE.Mesh(new THREE.CylinderGeometry(0.34, 0.42, 0.08, 20), M.woodDark);
+  ceilingPlate.position.y = 4.42; pendant.add(ceilingPlate);
+  const shadeMat = mat(0xfff6e2, { emissive: 0xffcf87, emissiveIntensity: 0.04 });
+  const globes = [];
+  [[-0.6, 1.25, 0.22], [0, 1.0, 0.26], [0.6, 1.45, 0.2]].forEach(([gx, drop, size]) => {
+    const cord = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.018, drop, 8), M.woodDark);
+    cord.position.set(gx, 4.38 - drop / 2, 0); pendant.add(cord);
+    const cap = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.11, 0.14, 12), M.woodDark);
+    cap.position.set(gx, 4.38 - drop + 0.01, 0); pendant.add(cap);
+    const globe = new THREE.Mesh(new THREE.SphereGeometry(size, 20, 16), shadeMat);
+    globe.position.set(gx, 4.38 - drop - size * 0.8, 0); globe.castShadow = true;
+    pendant.add(globe); globes.push(globe);
+  });
+  const lampLight = new THREE.PointLight(0xffd9a0, 0, 12, 2);
+  lampLight.position.set(0.2, 2.8, 0.45);
+  scene.add(lampLight);
+  const lampTargets = globes.slice();
+  const lampBtn = document.querySelector('[data-act="light"]');
+  const nightCanvas = document.createElement('canvas');
+  nightCanvas.width = 4; nightCanvas.height = 256;
+  const nightCtx = nightCanvas.getContext('2d');
+  const nightGrad = nightCtx.createLinearGradient(0, 0, 0, 256);
+  nightGrad.addColorStop(0, '#0b1730');
+  nightGrad.addColorStop(0.6, '#152447');
+  nightGrad.addColorStop(1, '#26315a');
+  nightCtx.fillStyle = nightGrad; nightCtx.fillRect(0, 0, 4, 256);
+  const nightTex = new THREE.CanvasTexture(nightCanvas);
+  let lampOn = true;
+  function setLamp(on) {
+    lampOn = on;
+    lampLight.intensity = on ? 1.4 : 0;
+    hemi.intensity = on ? 0.6 : 0.06;
+    sun.intensity = on ? 0.7 : 0.03;
+    scene.background = on ? skyTex : nightTex;
+    scene.fog.color.setHex(on ? 0xe4f3ff : 0x0d1730);
+    shadeMat.emissiveIntensity = on ? 0.9 : 0.02;
+    M.star.emissiveIntensity = on ? 0.35 : 0;
+    M.lamp.emissiveIntensity = on ? 0.4 : 0;
+    lampBtn.textContent = on ? 'خاموش کردن چراغ' : 'روشن کردن چراغ';
+    say(on ? 'چراغ روشن شد.' : 'چراغ خاموش شد. اتاق تاریک شد.', 1800);
+  }
+  setLamp(true);
+
+  // ---------- Character Saba (anime style) ----------
+  const character = new THREE.Group();
+  scene.add(character);
+  const body = new THREE.Group();
+  character.add(body);
+
+  const sockMat = mat(0xffffff, { roughness: 0.85 });
+  const soleMat = mat(0x2a2c3a);
+  const lashMat = mat(0x24243a);
+  const mouthMat = mat(0xc85a72);
+
+  // Legs with knees and shoes: can bend for sitting
+  function makeLeg(side) {
+    const hip = new THREE.Group();
+    hip.position.set(side * 0.14, 0.84, 0);
+    const thigh = new THREE.Mesh(new THREE.CylinderGeometry(0.10, 0.085, 0.34, 12), M.skin);
+    thigh.position.y = -0.17; thigh.castShadow = true; hip.add(thigh);
+    const pantUpper = new THREE.Mesh(new THREE.CylinderGeometry(0.135, 0.115, 0.36, 16), M.pants);
+    pantUpper.position.y = -0.17; pantUpper.castShadow = true; hip.add(pantUpper);
+    const knee = new THREE.Group(); knee.position.y = -0.34; hip.add(knee);
+    const kneeMesh = new THREE.Mesh(new THREE.SphereGeometry(0.085, 12, 10), M.skin);
+    knee.add(kneeMesh);
+    const shin = new THREE.Mesh(new THREE.CylinderGeometry(0.075, 0.063, 0.42, 12), M.skin);
+    shin.position.y = -0.21; shin.castShadow = true; knee.add(shin);
+    const pantLower = new THREE.Mesh(new THREE.CylinderGeometry(0.105, 0.15, 0.3, 16), M.pants);
+    pantLower.position.y = -0.15; pantLower.castShadow = true; knee.add(pantLower);
+    const sock = new THREE.Mesh(new THREE.CylinderGeometry(0.078, 0.072, 0.14, 12), sockMat);
+    sock.position.y = -0.35; knee.add(sock);
+    const shoe = new THREE.Mesh(new THREE.SphereGeometry(0.12, 14, 10), M.shoe);
+    shoe.scale.set(1, 0.55, 1.5); shoe.position.set(0, -0.46, 0.06); shoe.castShadow = true; knee.add(shoe);
+    const sole = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.04, 0.3), soleMat);
+    sole.position.set(0, -0.52, 0.06); knee.add(sole);
+    hip.userData.knee = knee;
+    return hip;
+  }
+  const legL = makeLeg(-1), legR = makeLeg(1);
+  body.add(legL, legR);
+
+  // Long pants: a pelvis piece joins the two pant legs (the legs carry the rest)
+  const pelvis = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.26, 0.25), M.pants);
+  pelvis.position.y = 0.8; pelvis.castShadow = true; body.add(pelvis);
+
+  // Fitted tee: crew neck, thin hem and an EXO chest print
+  const torso = new THREE.Mesh(new THREE.SphereGeometry(0.3, 20, 16), M.dress);
+  torso.scale.set(0.92, 1.08, 0.74); torso.position.y = 1.18; torso.castShadow = true; body.add(torso);
+  const teeHem = new THREE.Mesh(new THREE.TorusGeometry(0.255, 0.028, 8, 22), M.dressTrim);
+  teeHem.rotation.x = Math.PI / 2; teeHem.position.y = 0.97; body.add(teeHem);
+  const collar = new THREE.Mesh(new THREE.TorusGeometry(0.145, 0.032, 8, 20), M.dressTrim);
+  collar.rotation.x = Math.PI / 2; collar.position.y = 1.45; body.add(collar);
+  const chestPrint = new THREE.Mesh(
+    new THREE.PlaneGeometry(0.26, 0.13),
+    new THREE.MeshBasicMaterial({ map: makeTextTexture('EXO', { color: '#c62f59', glow: '#c62f59', font: 'bold 200px Arial, sans-serif' }), transparent: true })
+  );
+  chestPrint.position.set(0, 1.19, 0.228); body.add(chestPrint);
+
+  // Arms with sleeves, elbows and hands
+  function makeArm(side) {
+    const shoulder = new THREE.Group();
+    shoulder.position.set(side * 0.33, 1.32, 0);
+    shoulder.rotation.z = -side * 0.12;
+    const upper = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.062, 0.26, 12), M.skin);
+    upper.position.y = -0.13; upper.castShadow = true; shoulder.add(upper);
+    const sleeve = new THREE.Mesh(new THREE.CylinderGeometry(0.105, 0.09, 0.16, 14), M.dress);
+    sleeve.position.y = -0.08; sleeve.castShadow = true; shoulder.add(sleeve);
+    const elbow = new THREE.Group(); elbow.position.y = -0.26; shoulder.add(elbow);
+    const fore = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.05, 0.24, 12), M.skin);
+    fore.position.y = -0.12; fore.castShadow = true; elbow.add(fore);
+    const hand = new THREE.Mesh(new THREE.SphereGeometry(0.075, 12, 10), M.skin);
+    hand.position.y = -0.26; elbow.add(hand);
+    shoulder.userData.elbow = elbow;
+    return shoulder;
+  }
+  const armL = makeArm(-1), armR = makeArm(1);
+  body.add(armL, armR);
+
+  // Head, face and features
+  const head = new THREE.Group();
+  head.position.y = 1.72;
+  body.add(head);
+  const face = new THREE.Mesh(new THREE.SphereGeometry(0.3, 28, 22), M.skin);
+  face.scale.set(1, 1.02, 0.92); face.castShadow = true; head.add(face);
+  const chin = new THREE.Mesh(new THREE.SphereGeometry(0.19, 20, 16), M.skin);
+  chin.position.set(0, -0.19, 0.06); chin.scale.set(1, 0.7, 0.8); head.add(chin);
+  const eyeWhiteMat = mat(0xffffff, { roughness: 0.25 });
+  const irisMat = mat(0x3f6fd8, { emissive: 0x1d3a80, emissiveIntensity: 0.25 });
+  const shineMat = mat(0xffffff, { emissive: 0xffffff, emissiveIntensity: 1 });
+  [-1, 1].forEach(side => {
+    const white = new THREE.Mesh(new THREE.SphereGeometry(0.095, 16, 12), eyeWhiteMat);
+    white.position.set(side * 0.12, 0.01, 0.255); white.scale.set(1, 1.25, 0.45); head.add(white);
+    const iris = new THREE.Mesh(new THREE.SphereGeometry(0.07, 14, 10), irisMat);
+    iris.position.set(side * 0.12, 0.005, 0.295); iris.scale.set(1, 1.2, 0.45); head.add(iris);
+    const pupil = new THREE.Mesh(new THREE.SphereGeometry(0.035, 10, 8), M.eye);
+    pupil.position.set(side * 0.12, 0.005, 0.325); pupil.scale.set(1, 1.1, 0.5); head.add(pupil);
+    const shine = new THREE.Mesh(new THREE.SphereGeometry(0.022, 8, 6), shineMat);
+    shine.position.set(side * 0.1 + 0.02, 0.055, 0.34); head.add(shine);
+    const lash = new THREE.Mesh(new THREE.BoxGeometry(0.17, 0.022, 0.02), lashMat);
+    lash.position.set(side * 0.12, 0.10, 0.29); lash.rotation.z = -side * 0.12; head.add(lash);
+    const brow = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.02, 0.02), lashMat);
+    brow.position.set(side * 0.12, 0.18, 0.26); brow.rotation.z = -side * 0.1; head.add(brow);
+    const blush = new THREE.Mesh(new THREE.CircleGeometry(0.045, 12), M.blush);
+    blush.position.set(side * 0.19, -0.12, 0.26); blush.rotation.y = side * -0.3; head.add(blush);
+  });
+  const nose = new THREE.Mesh(new THREE.SphereGeometry(0.018, 8, 6), M.skin);
+  nose.position.set(0, -0.06, 0.29); head.add(nose);
+  const mouth = new THREE.Mesh(new THREE.TorusGeometry(0.045, 0.012, 6, 12, Math.PI), mouthMat);
+  mouth.position.set(0, -0.15, 0.27); mouth.rotation.z = Math.PI; head.add(mouth);
+
+  // Hair: long cherry-red curls with a curly fringe
+  const curlGeo = new THREE.SphereGeometry(1, 8, 6);
+  function curlRinglet(x, y, z, length, thickness, phase) {
+    const steps = 8;
+    for (let i = 0; i < steps; i++) {
+      const p = i / (steps - 1);
+      const a = phase + p * Math.PI * 2.6;
+      const s = new THREE.Mesh(curlGeo, M.hair);
+      s.scale.setScalar(thickness * (1 - p * 0.5));
+      s.position.set(x + Math.sin(a) * 0.05, y - p * length, z + Math.cos(a) * 0.05);
+      s.castShadow = false;
+      head.add(s);
+    }
+  }
+  // Cap over the crown
+  const hairCrown = new THREE.Mesh(new THREE.SphereGeometry(0.335, 24, 14, 0, Math.PI * 2, 0, Math.PI * 0.6), M.hair);
+  hairCrown.scale.set(1.02, 0.8, 1.0); hairCrown.position.set(0, 0.12, -0.03); hairCrown.castShadow = true; head.add(hairCrown);
+  // Curly bumps across the top of the head
+  for (let i = 0; i < 14; i++) {
+    const theta = 0.18 * Math.PI + (i % 5) * 0.11;
+    const phi = i * 2.4;
+    const bump = new THREE.Mesh(curlGeo, M.hair);
+    bump.scale.setScalar(0.078 - (i % 3) * 0.013);
+    bump.position.set(
+      Math.cos(phi) * Math.sin(theta) * 0.33,
+      0.12 + Math.cos(theta) * 0.31 * 0.8,
+      -0.03 + Math.sin(phi) * Math.sin(theta) * 0.31
+    );
+    head.add(bump);
+  }
+  // Long mass down the back
+  const hairBack = new THREE.Mesh(new THREE.SphereGeometry(0.3, 20, 16), M.hair);
+  hairBack.scale.set(1.02, 1.75, 0.7); hairBack.position.set(0, -0.3, -0.12); hairBack.castShadow = true; head.add(hairBack);
+  // Curls covering the whole back mass so no smooth patch is left
+  for (let r = 0; r < 6; r++) {
+    const theta = 0.16 * Math.PI + (r / 5) * 0.72 * Math.PI;
+    for (let c = 0; c < 7; c++) {
+      const phi = Math.PI * 0.86 + ((c + (r % 2) * 0.5) / 6) * Math.PI * 1.28;
+      const bump = new THREE.Mesh(curlGeo, M.hair);
+      bump.scale.setScalar(0.085 - (r % 3) * 0.01);
+      bump.position.set(
+        Math.sin(theta) * Math.cos(phi) * 0.315,
+        -0.3 + Math.cos(theta) * 0.53,
+        -0.12 + Math.sin(theta) * Math.sin(phi) * 0.24
+      );
+      head.add(bump);
+    }
+  }
+  // Curly ringlets across the back
+  [-0.24, -0.12, 0, 0.12, 0.24].forEach((x, i) => {
+    curlRinglet(x, -0.1, -0.18, 0.55 + (i % 2) * 0.12, 0.075, i * 1.3);
+  });
+  // Long curls framing the face on both sides
+  [-1, 1].forEach(side => {
+    curlRinglet(side * 0.3, 0.02, 0.1, 0.6, 0.08, side * 0.8);
+    curlRinglet(side * 0.26, -0.05, -0.02, 0.72, 0.08, side * 1.9 + 1);
+  });
+  // Long lower ringlets continuing down the back
+  [-0.2, -0.1, 0, 0.1, 0.2].forEach((x, i) => {
+    curlRinglet(x, -0.5, -0.22, 0.42 + (i % 2) * 0.1, 0.07, i * 1.7 + 0.5);
+  });
+  // Curly fringe over the forehead
+  for (let i = 0; i < 7; i++) {
+    const b = new THREE.Mesh(new THREE.SphereGeometry(0.062 - Math.abs(i - 3) * 0.005, 10, 8), M.hair);
+    b.position.set(-0.27 + i * 0.09, 0.19 + (i % 2) * 0.025, 0.23 + Math.abs(i - 3) * 0.012);
+    head.add(b);
+  }
+  // Two curls hanging from the fringe
+  curlRinglet(-0.16, 0.12, 0.25, 0.15, 0.05, 0.4);
+  curlRinglet(0.16, 0.12, 0.25, 0.15, 0.05, 2.2);
+
+
+  // Shadow blob under character
+  const shadowBlob = new THREE.Mesh(new THREE.CircleGeometry(0.45, 24), new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.25 }));
+  shadowBlob.rotation.x = -Math.PI / 2; shadowBlob.position.y = 0.03;
+  character.add(shadowBlob);
+
+  character.position.set(0, 0, 0);
+
+  // ---------- Game state ----------
+  const state = {
+    target: null,
+    pos: new THREE.Vector3(0, 0, 0),
+    speed: 2.6,
+    walking: false,
+    busy: null,          // 'sit' | 'sleep' | 'wardrobe' | 'wave' | null
+    busyTimer: 0,
+    wardrobeOpen: false,
+    wardrobeT: 0,
+    blanketT: 0,
+    walkPhase: 0,
+    bubbleTimer: 0,
+    stuckTime: 0
+  };
+  const BOUND = ROOM / 2 - 0.7;
+
+  function say(text, ms = 2600) {
+    bubble.textContent = text;
+    bubble.classList.add('show');
+    clearTimeout(say._t);
+    say._t = setTimeout(() => bubble.classList.remove('show'), ms);
+  }
+
+  function clampPos(v) {
+    v.x = Math.max(-BOUND, Math.min(BOUND, v.x));
+    v.z = Math.max(-BOUND + 0.8, Math.min(BOUND, v.z));
+  }
+
+  // Furniture footprints (x/z centre + half extents) used to stop the character
+  // from walking through objects. The active action's own furniture is ignored.
+  const OBSTACLES = [
+    { id: 'bed', x: 3.8, z: 0.5, hx: 1.25, hz: 1.75 },
+    { id: 'desk', x: -4.4, z: -1.0, hx: 0.6, hz: 1.15 },
+    { id: 'wardrobe', x: 2.55, z: -4.3, hx: 1.05, hz: 0.65 },
+    { id: 'chair', x: -3.45, z: -1.0, hx: 0.45, hz: 0.45 },
+    { id: 'bookcase', x: -4.68, z: -3.35, hx: 0.28, hz: 0.65 },
+    { id: 'shoeRack', x: -0.95, z: -4.7, hx: 0.7, hz: 0.25 },
+    { id: 'plant', x: 4.1, z: 3.8, hx: 0.3, hz: 0.3 },
+    { id: 'smallPlant', x: -4.2, z: 3.7, hx: 0.22, hz: 0.22 }
+  ];
+  const BODY_R = 0.28;
+  function furnitureBlocked(x, z, radius, skipId) {
+    for (const o of OBSTACLES) {
+      if (o.id === skipId) continue;
+      if (state.pendingAct === 'sleep' && o.id === 'bed') continue;
+      if (state.pendingAct === 'sit' && o.id === 'chair') continue;
+      if (state.pendingAct === 'wardrobe' && o.id === 'wardrobe') continue;
+      const dx = Math.max(Math.abs(x - o.x) - o.hx, 0);
+      const dz = Math.max(Math.abs(z - o.z) - o.hz, 0);
+      if (dx * dx + dz * dz < radius * radius) return true;
+    }
+    return false;
+  }
+  function blocked(x, z) { return furnitureBlocked(x, z, BODY_R, null); }
+
+  const OUTFITS = [
+    { top: 0xf2e8d8, pants: 0x5f7fb8, trim: 0xd94f73 },
+    { top: 0xffd1de, pants: 0x8a6bbd, trim: 0xffffff },
+    { top: 0xc9f0d6, pants: 0x3f8f6b, trim: 0xffffff },
+    { top: 0xfff0b0, pants: 0xc0603f, trim: 0x7a4a2a }
+  ];
+  let outfitIndex = 0;
+  function cycleOutfit() {
+    outfitIndex = (outfitIndex + 1) % OUTFITS.length;
+    const o = OUTFITS[outfitIndex];
+    M.dress.color.setHex(o.top);
+    M.pants.color.setHex(o.pants);
+    M.dressTrim.color.setHex(o.trim);
+  }
+
+  const sleepBtn = document.querySelector('[data-act="sleep"]');
+  const sitBtn = document.querySelector('[data-act="sit"]');
+  function resetPose() {
+    body.position.set(0, 0, 0);
+    body.rotation.set(0, 0, 0);
+    head.position.set(0, 1.72, 0);
+    head.rotation.set(0, 0, 0);
+    legL.rotation.x = 0; legR.rotation.x = 0;
+    legL.userData.knee.rotation.x = 0; legR.userData.knee.rotation.x = 0;
+    armL.rotation.set(0, 0, 0.12);
+    armR.rotation.set(0, 0, -0.12);
+    armL.userData.elbow.rotation.x = 0; armR.userData.elbow.rotation.x = 0;
+  }
+  function cancelBusy() {
+    if (state.busy === 'sleep') {
+      character.position.set(1.2, 0, 3.0);
+      character.rotation.set(0, 0, 0);
+      sleepBtn.textContent = 'خوابیدن';
+    }
+    if (state.busy === 'sit') {
+      character.position.set(-3.45, 0, -0.2);
+      character.rotation.set(0, 0, 0);
+      sitBtn.textContent = 'نشستن';
+    }
+    state.busy = null;
+    state.busyTimer = 0;
+    state.wardrobeOpen = false;
+    state.blanketT = 0;
+    bedBlanket.position.set(0, 0.9, 0.5);
+    bedBlanket.scale.set(1, 1, 1);
+    resetPose();
+  }
+
+  // ---------- Interaction ----------
+  const ray = new THREE.Raycaster();
+  const ndc = new THREE.Vector2();
+  const interactables = [];
+
+  function screenToNDC(x, y) {
+    ndc.x = (x / window.innerWidth) * 2 - 1;
+    ndc.y = -(y / window.innerHeight) * 2 + 1;
+  }
+
+  function onTap(clientX, clientY) {
+    if (state.busy) cancelBusy();
+    screenToNDC(clientX, clientY);
+    ray.setFromCamera(ndc, camera);
+    if (ray.intersectObjects(lampTargets, false).length) { setLamp(!lampOn); return; }
+    const hits = ray.intersectObject(floor, false);
+    if (hits.length) {
+      const p = hits[0].point.clone();
+      clampPos(p);
+      state.target = p;
+      state.walking = true; state.stuckTime = 0;
+      hint.style.opacity = 0;
+    }
+  }
+
+  let pointerDown = null;
+  renderer.domElement.addEventListener('pointerdown', (e) => {
+    pointerDown = { x: e.clientX, y: e.clientY, t: performance.now() };
+  });
+  renderer.domElement.addEventListener('pointerup', (e) => {
+    if (!pointerDown) return;
+    const dx = e.clientX - pointerDown.x, dy = e.clientY - pointerDown.y;
+    if (Math.hypot(dx, dy) < 12) onTap(e.clientX, e.clientY);
+    pointerDown = null;
+  });
+
+  // Action buttons
+  document.querySelectorAll('#actions button').forEach(btn => {
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const act = btn.dataset.act;
+      if (act === 'light') { setLamp(!lampOn); return; }
+      if (act === 'sit' && state.busy === 'sit') {
+        cancelBusy();
+        say('خب، بلند شدم!');
+        return;
+      }
+      if (act === 'sleep' && state.busy === 'sleep') {
+        cancelBusy();
+        say('خب، بیدار شدم!');
+        return;
+      }
+      if (state.busy) cancelBusy();
+      if (act === 'sit') {
+        state.target = new THREE.Vector3(-3.45, 0, -1.0);
+        state.walking = true; state.stuckTime = 0;
+        state.pendingAct = 'sit';
+      } else if (act === 'sleep') {
+        state.target = new THREE.Vector3(3.8, 0, 1.0);
+        state.walking = true; state.stuckTime = 0;
+        state.pendingAct = 'sleep';
+      } else if (act === 'wardrobe') {
+        state.target = new THREE.Vector3(2.55, 0, -2.84);
+        state.walking = true; state.stuckTime = 0;
+        state.pendingAct = 'wardrobe';
+      } else if (act === 'wave') {
+        state.busy = 'wave'; state.busyTimer = 2.2;
+        say('سلام صبا خوشگله هستم فن چندین اتیشه exo', 4200);
+      }
+    });
+  });
+
+  // Greeting on start
+  setTimeout(() => say('سلام، من صبا هستم!', 3500), 600);
+
+  // ---------- Animation helpers ----------
+  function startPendingAction() {
+    const a = state.pendingAct;
+    state.pendingAct = null;
+    if (a === 'sit') {
+      state.busy = 'sit'; state.busyTimer = 999;
+      character.position.set(-3.45, 0, -1.0);
+      character.rotation.set(0, -Math.PI / 2, 0); // face the desk on the left wall
+      sitBtn.textContent = 'بلند شدن';
+      say('اینجا بشینم بهتره.');
+    } else if (a === 'sleep') {
+      state.busy = 'sleep'; state.busyTimer = 999;
+      character.position.set(3.8, 0, 1.0); // head rests on the pillows
+      character.rotation.set(0, 0, 0);
+      body.position.set(0, 0.75, 0); // sink into the mattress
+      body.rotation.x = -Math.PI / 2;
+      head.position.z = 0.35; // keep the head above the duvet
+      state.blanketT = 0;
+      bedBlanket.position.set(0, 0.9, 0.5);
+      bedBlanket.scale.set(1, 1, 1);
+      sleepBtn.textContent = 'بلند شدن';
+      say('خیلی خسته‌ام... شب‌بخیر.', 3000);
+    } else if (a === 'wardrobe') {
+      state.wardrobeOpen = true;
+      state.busy = 'wardrobe'; state.busyTimer = 3.0;
+      character.rotation.y = Math.PI; // face the wardrobe on the back wall
+      cycleOutfit();
+      say('لباسمو عوض کردم!');
+    }
+  }
+
+  // ---------- Loop ----------
+  const clock = new THREE.Clock();
+  const walkDir = new THREE.Vector3();
+  const camTarget = new THREE.Vector3();
+  function animate() {
+    requestAnimationFrame(animate);
+    const dt = Math.min(clock.getDelta(), 0.05);
+    const t = clock.elapsedTime;
+
+    // Walking
+    if (state.walking && state.target) {
+      const toT = walkDir.subVectors(state.target, character.position);
+      toT.y = 0;
+      const dist = toT.length();
+      if (dist < 0.08) {
+        state.walking = false;
+        state.stuckTime = 0;
+        character.position.x = state.target.x;
+        character.position.z = state.target.z;
+        if (state.pendingAct) startPendingAction();
+      } else {
+        toT.normalize();
+        const step = Math.min(dist, state.speed * dt);
+        const oldX = character.position.x, oldZ = character.position.z;
+        const nx = oldX + toT.x * step;
+        const nz = oldZ + toT.z * step;
+        // Slide along obstacles instead of passing through them.
+        if (!blocked(nx, oldZ)) character.position.x = nx;
+        if (!blocked(character.position.x, nz)) character.position.z = nz;
+        const moved = Math.hypot(character.position.x - oldX, character.position.z - oldZ);
+        state.stuckTime = moved < step * 0.1 ? state.stuckTime + dt : 0;
+        if (state.stuckTime > 0.6) {
+          state.walking = false;
+          state.target = null;
+          state.pendingAct = null;
+          state.stuckTime = 0;
+          say('جایی گیر کردم، جای دیگه رو امتحان کن.');
+        }
+        character.rotation.y = Math.atan2(toT.x, toT.z);
+        state.walkPhase += dt * 10;
+      }
+    }
+
+    // Walk animation (legs and arms swing)
+    const walkSwing = state.walking ? Math.sin(state.walkPhase) * 0.5 : 0;
+    legL.rotation.x = walkSwing; legR.rotation.x = -walkSwing;
+    armL.rotation.x = -walkSwing * 0.7; armR.rotation.x = walkSwing * 0.7;
+
+    // Idle breathing
+    if (!state.walking && !state.busy) {
+      body.position.y = Math.sin(t * 2) * 0.02;
+      head.rotation.z = Math.sin(t * 1.3) * 0.04;
+    }
+
+    // Busy actions
+    if (state.busy === 'wave') {
+      state.busyTimer -= dt;
+      armR.rotation.z = -2.4 + Math.sin(t * 10) * 0.3;
+      if (state.busyTimer <= 0) { state.busy = null; armR.rotation.z = -0.12; }
+    } else if (state.busy === 'sit') {
+      body.position.y = -0.29;
+      legL.rotation.x = -Math.PI / 2; legR.rotation.x = -Math.PI / 2;
+      legL.userData.knee.rotation.x = Math.PI / 2; legR.userData.knee.rotation.x = Math.PI / 2;
+      armL.rotation.x = -0.3; armR.rotation.x = -0.3;
+      armL.userData.elbow.rotation.x = -0.5; armR.userData.elbow.rotation.x = -0.5;
+    } else if (state.busy === 'wardrobe') {
+      state.busyTimer -= dt;
+      if (state.busyTimer <= 0) {
+        state.busy = null;
+        state.wardrobeOpen = false;
+      }
+    } else if (state.busy === 'sleep') {
+      body.position.y = 0.75 + Math.sin(t * 1.5) * 0.01;
+      // Raise the bed's own blue blanket over the body; the head stays out.
+      state.blanketT = Math.min(1, state.blanketT + dt * 2);
+      const bk = state.blanketT;
+      bedBlanket.position.y = 0.9 + 0.28 * bk;
+      bedBlanket.position.z = 0.5 - 0.6 * bk;
+      bedBlanket.scale.y = 1 + 2 * bk;
+      bedBlanket.scale.z = 1 - 0.2 * bk;
+    }
+
+    // Wardrobe door animation
+    const targetOpen = state.wardrobeOpen ? 1 : 0;
+    state.wardrobeT += (targetOpen - state.wardrobeT) * Math.min(1, dt * 6);
+    doorPivot.rotation.y = -state.wardrobeT * 1.8;
+    doorRight.rotation.y = state.wardrobeT * 1.8;
+
+    // Camera follow softly
+    camTarget.set(character.position.x * 0.4, 1, character.position.z * 0.4);
+    camera.position.x += (camTarget.x * 0.5 - camera.position.x) * 0.05;
+    camera.lookAt(camTarget);
+
+    renderer.render(scene, camera);
+  }
+  animate();
+
+  // ---------- Resize ----------
+  window.addEventListener('resize', () => {
+    camera.aspect = window.innerWidth / window.innerHeight;
+    camera.updateProjectionMatrix();
+    renderer.setSize(window.innerWidth, window.innerHeight);
+  });
+})();
+</script>
+</body>
+</html>
